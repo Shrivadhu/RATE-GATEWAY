@@ -1,0 +1,12 @@
+{
+  "tiers": {
+    "free":       { "capacity": 10,   "refillRatePerSec": 2,   "maxRequests": 10,   "windowMs": 5000 },
+    "pro":        { "capacity": 100,  "refillRatePerSec": 20,  "maxRequests": 100,  "windowMs": 5000 },
+    "enterprise": { "capacity": 1000, "refillRatePerSec": 200, "maxRequests": 1000, "windowMs": 5000 }
+  },
+  "defaultTier": "free",
+  "apiKeyTiers": {
+    "demo-pro-key": "pro",
+    "demo-enterprise-key": "enterprise"
+  }
+}

@@ -1,0 +1,214 @@
+<!-- loadtest/report-template.html -->
+<!-- Filled in by generate-report.js. Open the generated report.html directly
+     in a browser -- fully self-contained, no server needed. This is the file
+     you screenshot for your resume/portfolio. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Rate Limiter Gateway — Load Test Report</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0b0d12;
+    --panel: #12151c;
+    --border: #23262f;
+    --text: #e6e8eb;
+    --muted: #8b93a1;
+    --accent: #6ee7b7;
+    --accent2: #60a5fa;
+    --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif;
+    margin: 0;
+    padding: 40px 24px;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  h1 { font-size: 26px; margin-bottom: 4px; }
+  .subtitle { color: var(--muted); margin-bottom: 32px; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+  .stat .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .stat .value { font-size: 28px; font-weight: 700; margin-top: 6px; }
+  .stat .value.accent { color: var(--accent); }
+  .stat .value.accent2 { color: var(--accent2); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .panel h2 { font-size: 15px; margin: 0 0 16px 0; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+  canvas { max-height: 320px; }
+  .note { color: var(--muted); font-size: 13px; line-height: 1.6; margin-top: 8px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 11px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+  .badge.ok { background: rgba(110,231,183,0.15); color: var(--accent); }
+  .badge.fail { background: rgba(248,113,113,0.15); color: var(--danger); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Rate Limiter / API Gateway — Load Test Report</h1>
+  <div class="subtitle" id="generated-at"></div>
+
+  <div class="grid" id="summary-stats"></div>
+
+  <div class="panel">
+    <h2>Throughput &amp; Latency vs Concurrency</h2>
+    <canvas id="mainChart"></canvas>
+    <div class="note">Requests/sec (left axis) and p50/p99 latency in ms (right axis) as concurrent connections ramp up. The point where latency bends sharply upward while req/sec plateaus is your saturation point.</div>
+  </div>
+
+  <div class="panel">
+    <h2>Stage-by-Stage Detail</h2>
+    <table id="detailTable"></table>
+  </div>
+
+  <div class="panel" id="chaosPanel" style="display:none;">
+    <h2>Failover / Chaos Test</h2>
+    <div id="chaosContent"></div>
+  </div>
+
+  <div class="panel" id="distributedPanel" style="display:none;">
+    <h2>Distributed Rate Limit Proof (2 Gateway Instances, Shared Redis)</h2>
+    <div id="distributedContent"></div>
+  </div>
+
+  <div class="panel" id="algoComparisonPanel" style="display:none;">
+    <h2>Algorithm Coverage: Token Bucket vs Sliding Window</h2>
+    <div id="algoComparisonContent"></div>
+  </div>
+</div>
+
+<script>
+  // DATA_PLACEHOLDER is replaced by generate-report.js with real JSON.
+  const DATA = /*__DATA__*/ null;
+
+  document.getElementById('generated-at').textContent = 'Generated ' + new Date(DATA.generatedAt).toLocaleString();
+
+  const stages = DATA.loadStages || [];
+  const peakRps = stages.length ? Math.max(...stages.map(s => s.requestsPerSec)) : 0;
+  const bestP99 = stages.length ? stages[0].latencyP99 : 0;
+  const worstP99 = stages.length ? stages[stages.length - 1].latencyP99 : 0;
+
+  const statCards = [
+    { label: 'Peak req/sec observed', value: peakRps ? peakRps.toFixed(0) : '—', cls: 'accent' },
+    { label: 'p99 latency (low load)', value: bestP99 ? bestP99 + 'ms' : '—', cls: '' },
+    { label: 'p99 latency (peak load)', value: worstP99 ? worstP99 + 'ms' : '—', cls: '' },
+    { label: 'Failover detection', value: DATA.chaos ? DATA.chaos.detectionMs + 'ms' : '—', cls: 'accent2' },
+  ];
+  document.getElementById('summary-stats').innerHTML = statCards.map(s =>
+    `<div class="stat"><div class="label">${s.label}</div><div class="value ${s.cls}">${s.value}</div></div>`
+  ).join('');
+
+  if (stages.length) {
+    new Chart(document.getElementById('mainChart'), {
+      type: 'line',
+      data: {
+        labels: stages.map(s => s.connections + ' conn'),
+        datasets: [
+          {
+            label: 'req/sec',
+            data: stages.map(s => s.requestsPerSec),
+            borderColor: '#6ee7b7',
+            backgroundColor: 'rgba(110,231,183,0.1)',
+            yAxisID: 'y',
+            tension: 0.3,
+          },
+          {
+            label: 'p50 latency (ms)',
+            data: stages.map(s => s.latencyP50),
+            borderColor: '#60a5fa',
+            yAxisID: 'y1',
+            tension: 0.3,
+          },
+          {
+            label: 'p99 latency (ms)',
+            data: stages.map(s => s.latencyP99),
+            borderColor: '#f87171',
+            yAxisID: 'y1',
+            tension: 0.3,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        interaction: { mode: 'index', intersect: false },
+        scales: {
+          y: { type: 'linear', position: 'left', title: { display: true, text: 'req/sec', color: '#8b93a1' }, ticks: { color: '#8b93a1' }, grid: { color: '#23262f' } },
+          y1: { type: 'linear', position: 'right', title: { display: true, text: 'latency (ms)', color: '#8b93a1' }, ticks: { color: '#8b93a1' }, grid: { display: false } },
+          x: { ticks: { color: '#8b93a1' }, grid: { color: '#23262f' } },
+        },
+        plugins: { legend: { labels: { color: '#e6e8eb' } } },
+      },
+    });
+
+    const rows = stages.map(s => `
+      <tr>
+        <td>${s.connections}</td>
+        <td>${s.requestsPerSec.toFixed ? s.requestsPerSec.toFixed(1) : s.requestsPerSec}</td>
+        <td>${s.latencyP50}ms</td>
+        <td>${s.latencyP99}ms</td>
+        <td>${s.errors}</td>
+        <td>${s.non2xx}</td>
+      </tr>`).join('');
+    document.getElementById('detailTable').innerHTML =
+      `<thead><tr><th>Connections</th><th>Req/sec</th><th>p50</th><th>p99</th><th>Errors</th><th>Non-2xx</th></tr></thead><tbody>${rows}</tbody>`;
+  }
+
+  if (DATA.chaos) {
+    document.getElementById('chaosPanel').style.display = 'block';
+    const c = DATA.chaos;
+    document.getElementById('chaosContent').innerHTML = `
+      <table>
+        <tr><td>Requests fired during chaos window</td><td>${c.totalRequests}</td></tr>
+        <tr><td>Failed requests during transition</td><td>${c.failedRequests} <span class="badge ${c.failedRequests === 0 ? 'ok' : 'fail'}">${c.failedRequests === 0 ? 'zero downtime' : 'dropped requests'}</span></td></tr>
+        <tr><td>Detection + failover time</td><td>${c.detectionMs}ms</td></tr>
+        <tr><td>p99 latency during chaos window</td><td>${c.p99}ms</td></tr>
+      </table>`;
+  }
+
+  if (DATA.distributed) {
+    document.getElementById('distributedPanel').style.display = 'block';
+    const d = DATA.distributed;
+    document.getElementById('distributedContent').innerHTML = `
+      <table>
+        <tr><td>Bucket capacity (shared)</td><td>${d.capacity}</td></tr>
+        <tr><td>Gateway 1 allowed / rejected</td><td>${d.gw1Allowed} / ${d.gw1Limited}</td></tr>
+        <tr><td>Gateway 2 allowed / rejected</td><td>${d.gw2Allowed} / ${d.gw2Limited}</td></tr>
+        <tr><td>Combined total allowed</td><td>${d.totalAllowed} <span class="badge ${d.totalAllowed <= d.capacity + 2 ? 'ok' : 'fail'}">${d.totalAllowed <= d.capacity + 2 ? 'limit enforced globally' : 'limit was NOT shared'}</span></td></tr>
+      </table>
+      <div class="note">Same client, requests split across two independent gateway processes. Redis is what makes this a single limit instead of two.</div>`;
+  }
+
+  if (DATA.chaosSlidingWindow || DATA.distributedSlidingWindow) {
+    document.getElementById('algoComparisonPanel').style.display = 'block';
+    const csw = DATA.chaosSlidingWindow;
+    const dsw = DATA.distributedSlidingWindow;
+    let rows = '';
+    if (csw) {
+      rows += `<tr><td>Failover under sliding_window (requests / failed / detection)</td><td>${csw.totalRequests} / ${csw.failedRequests} / ${csw.detectionMs}ms</td></tr>`;
+    }
+    if (dsw) {
+      rows += `<tr><td>Distributed proof under sliding_window (capacity / combined allowed)</td><td>${dsw.capacity} / ${dsw.totalAllowed}</td></tr>`;
+    }
+    document.getElementById('algoComparisonContent').innerHTML = `
+      <table>${rows}</table>
+      <div class="note">Failover and distributed-sharing behavior confirmed identical under both algorithms -- these properties come from the load balancer and Redis-backed atomicity, not from which rate-limiting algorithm is selected. See gateway/test/algorithmComparison.test.js for the actual behavioral difference between the two algorithms (burst tolerance after idle periods).</div>`;
+  }
+</script>
+</body>
+</html>

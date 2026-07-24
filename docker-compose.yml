@@ -1,0 +1,80 @@
+version: "3.9"
+
+services:
+  redis:
+    image: redis:7-alpine
+    # RDB persistence is deliberately disabled: token bucket / sliding
+    # window state is ephemeral rate-limit bookkeeping, not data worth
+    # protecting across a restart (a restart just means every client's
+    # bucket starts full again, which is a fine failure mode). Leaving
+    # persistence on with Redis's default `stop-writes-on-bgsave-error yes`
+    # means a disk hiccup makes Redis refuse ALL writes -- which, combined
+    # with this gateway's deliberate fail-closed design, would take the
+    # whole rate limiter down over a snapshot failure that has nothing to
+    # do with rate limiting. Disabling RDB avoids that failure mode
+    # entirely rather than papering over it with `stop-writes-on-bgsave-error no`.
+    command: redis-server --save "" --appendonly no
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 5
+
+  backend-1:
+    build: ./backend
+    environment:
+      - PORT=4000
+      - INSTANCE_ID=backend-1
+      - BASE_LATENCY_MS=10
+      - JITTER_LATENCY_MS=40
+    ports:
+      - "4001:4000"
+
+  backend-2:
+    build: ./backend
+    environment:
+      - PORT=4000
+      - INSTANCE_ID=backend-2
+      - BASE_LATENCY_MS=10
+      - JITTER_LATENCY_MS=40
+    ports:
+      - "4002:4000"
+
+  backend-3:
+    build: ./backend
+    environment:
+      - PORT=4000
+      - INSTANCE_ID=backend-3
+      - BASE_LATENCY_MS=10
+      - JITTER_LATENCY_MS=40
+    ports:
+      - "4003:4000"
+
+  gateway:
+    build: ./gateway
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - PORT=3000
+      - REDIS_URL=redis://redis:6379
+      - BACKENDS=http://backend-1:4000,http://backend-2:4000,http://backend-3:4000
+      - RATE_LIMIT_CAPACITY=20
+      - RATE_LIMIT_REFILL_PER_SEC=10
+      - MAX_PROXY_RETRIES=2
+      - UPSTREAM_TIMEOUT_MS=3000
+    ports:
+      - "3000:3000"
+
+# ---
+# Usage:
+#   docker compose up --build
+#
+# To test failover the "real" way instead of the /shutdown endpoint:
+#   docker kill rate-gateway-backend-1-1
+#   docker compose up -d backend-1     # bring it back
+#
+# To scale replicas dynamically:
+#   docker compose up --build --scale backend-1=1 --scale backend-2=1 --scale backend-3=1

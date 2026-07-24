@@ -1,0 +1,125 @@
+<!-- gateway/dashboard.html -->
+<!-- Served at GET /dashboard. Polls /metrics every second and renders live
+     charts + backend health. This is the "operate it live" artifact --
+     have this open in a browser tab while running a load test, and you
+     can watch req/sec, latency, and backend health change in real time,
+     which is a very different demo than a static report screenshot. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Gateway — Live Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #12151c; --border: #23262f;
+    --text: #e6e8eb; --muted: #8b93a1;
+    --accent: #6ee7b7; --accent2: #60a5fa; --danger: #f87171; --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif; margin: 0; padding: 24px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px 0; display: flex; align-items: center; gap: 10px; }
+  .pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.5s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.3; } }
+  .subtitle { color: var(--muted); font-size: 13px; margin-bottom: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .stat .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .panel h2 { font-size: 13px; margin: 0 0 12px 0; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  canvas { max-height: 220px; }
+  .backends { display: flex; gap: 10px; flex-wrap: wrap; }
+  .backend { display: flex; align-items: center; gap: 8px; background: #1a1d26; border: 1px solid var(--border); border-radius: 8px; padding: 8px 14px; font-size: 13px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .dot.up { background: var(--accent); }
+  .dot.down { background: var(--danger); }
+  .err { color: var(--danger); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1><span class="pulse"></span> Gateway Live Dashboard</h1>
+  <div class="subtitle">Polling /metrics every 1s — leave this open during a load test</div>
+
+  <div class="grid" id="stats"></div>
+
+  <div class="panel">
+    <h2>Requests / sec &amp; p99 Latency</h2>
+    <canvas id="liveChart"></canvas>
+  </div>
+
+  <div class="panel">
+    <h2>Backend Health</h2>
+    <div class="backends" id="backends"></div>
+  </div>
+</div>
+
+<script>
+  const MAX_POINTS = 60;
+  const labels = [];
+  const rpsData = [];
+  const p99Data = [];
+  let lastTotal = 0;
+  let lastTime = Date.now();
+
+  const ctx = document.getElementById('liveChart');
+  const chart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'req/sec', data: rpsData, borderColor: '#6ee7b7', backgroundColor: 'rgba(110,231,183,0.08)', yAxisID: 'y', tension: 0.3, pointRadius: 0 },
+        { label: 'p99 latency (ms)', data: p99Data, borderColor: '#f87171', yAxisID: 'y1', tension: 0.3, pointRadius: 0 },
+      ],
+    },
+    options: {
+      animation: false,
+      responsive: true,
+      scales: {
+        y: { position: 'left', title: { display: true, text: 'req/sec', color: '#8b93a1' }, ticks: { color: '#8b93a1' }, grid: { color: '#23262f' } },
+        y1: { position: 'right', title: { display: true, text: 'p99 (ms)', color: '#8b93a1' }, ticks: { color: '#8b93a1' }, grid: { display: false } },
+        x: { ticks: { display: false }, grid: { display: false } },
+      },
+      plugins: { legend: { labels: { color: '#e6e8eb' } } },
+    },
+  });
+
+  async function poll() {
+    try {
+      const res = await fetch('/metrics');
+      const m = await res.json();
+      const now = Date.now();
+      const elapsedSec = (now - lastTime) / 1000;
+      const rps = elapsedSec > 0 ? Math.round((m.totalRequests - lastTotal) / elapsedSec) : 0;
+      lastTotal = m.totalRequests;
+      lastTime = now;
+
+      labels.push('');
+      rpsData.push(rps);
+      p99Data.push(m.p99LatencyMs || 0);
+      if (labels.length > MAX_POINTS) { labels.shift(); rpsData.shift(); p99Data.shift(); }
+      chart.update('none');
+
+      document.getElementById('stats').innerHTML = `
+        <div class="stat"><div class="label">req/sec (now)</div><div class="value">${rps}</div></div>
+        <div class="stat"><div class="label">total requests</div><div class="value">${m.totalRequests}</div></div>
+        <div class="stat"><div class="label">rate limited</div><div class="value">${m.rateLimited}</div></div>
+        <div class="stat"><div class="label">upstream errors</div><div class="value ${m.upstreamErrors > 0 ? 'err' : ''}">${m.upstreamErrors}</div></div>
+        <div class="stat"><div class="label">p99 latency</div><div class="value">${m.p99LatencyMs || 0}ms</div></div>
+      `;
+
+      document.getElementById('backends').innerHTML = (m.backends || []).map(b => `
+        <div class="backend"><span class="dot ${b.healthy ? 'up' : 'down'}"></span>${b.url}${b.consecutiveFailures ? ' (' + b.consecutiveFailures + ' failures)' : ''}</div>
+      `).join('');
+    } catch (e) {
+      // gateway unreachable momentarily -- keep polling
+    }
+  }
+
+  setInterval(poll, 1000);
+  poll();
+</script>
+</body>
+</html>

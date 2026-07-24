@@ -1,0 +1,65 @@
+# docker-compose.ha.yml
+#
+# Reference topology for Redis Sentinel HA. See docs/HA-DESIGN.md for the
+# full writeup -- this file is a reference config, NOT verified by an actual
+# failover test in this repo (that's called out explicitly in the design
+# doc rather than glossed over).
+#
+# Not wired up to gateway/server.js yet -- the gateway currently connects to
+# a single REDIS_URL. Switching to Sentinel mode is a small change to the
+# ioredis client construction (see docs/HA-DESIGN.md for the snippet).
+
+version: "3.9"
+
+services:
+  redis-primary:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    ports:
+      - "6379:6379"
+
+  redis-replica-1:
+    image: redis:7-alpine
+    command: redis-server --replicaof redis-primary 6379
+    depends_on:
+      - redis-primary
+
+  redis-replica-2:
+    image: redis:7-alpine
+    command: redis-server --replicaof redis-primary 6379
+    depends_on:
+      - redis-primary
+
+  sentinel-1:
+    image: redis:7-alpine
+    depends_on: [redis-primary, redis-replica-1, redis-replica-2]
+    volumes:
+      - ./sentinel/sentinel.conf:/etc/sentinel.conf
+    command: redis-sentinel /etc/sentinel.conf
+    ports:
+      - "26379:26379"
+
+  sentinel-2:
+    image: redis:7-alpine
+    depends_on: [redis-primary, redis-replica-1, redis-replica-2]
+    volumes:
+      - ./sentinel/sentinel.conf:/etc/sentinel.conf
+    command: redis-sentinel /etc/sentinel.conf
+    ports:
+      - "26380:26379"
+
+  sentinel-3:
+    image: redis:7-alpine
+    depends_on: [redis-primary, redis-replica-1, redis-replica-2]
+    volumes:
+      - ./sentinel/sentinel.conf:/etc/sentinel.conf
+    command: redis-sentinel /etc/sentinel.conf
+    ports:
+      - "26381:26379"
+
+# sentinel/sentinel.conf (create this file):
+#   port 26379
+#   sentinel monitor ratelimit-primary redis-primary 6379 2
+#   sentinel down-after-milliseconds ratelimit-primary 5000
+#   sentinel failover-timeout ratelimit-primary 10000
+#   sentinel parallel-syncs ratelimit-primary 1
