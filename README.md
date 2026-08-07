@@ -1,15 +1,12 @@
 # Rate Limiter / API Gateway
 
-[![CI](https://github.com/USERNAME/rate-limiter-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/USERNAME/rate-limiter-gateway/actions/workflows/ci.yml)
+[![CI](https://github.com/Shrivadhu/rate-limiter-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/Shrivadhu/rate-limiter-gateway/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 
 A distributed, tiered, dual-algorithm rate limiter and API gateway, built to
 be **load tested, chaos tested, and verified — not just described**. Every
 claim below has a script that proves it.
-
-> Replace `USERNAME` in the badge URL above with your GitHub username/org
-> after pushing, so the CI badge points at your own repo.
 
 <p align="center">
   <img src="loadtest/sample-report-screenshot.png" width="600" alt="Load test report" />
