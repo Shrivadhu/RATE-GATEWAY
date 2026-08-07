@@ -1,0 +1,95 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install gateway deps
+        working-directory: gateway
+        run: npm install
+
+      - name: Install backend deps
+        working-directory: backend
+        run: npm install
+
+      - name: Install redis-server binary (for the Sentinel test, which spawns its own cluster)
+        run: sudo apt-get update && sudo apt-get install -y redis-server
+
+      - name: Run rate limiter unit tests
+        working-directory: gateway
+        run: node test/rateLimiter.test.js
+
+      - name: Run load balancer unit tests
+        working-directory: gateway
+        run: node test/loadBalancer.test.js
+
+      - name: Run algorithm comparison test (token bucket vs sliding window)
+        working-directory: gateway
+        run: node test/algorithmComparison.test.js
+
+      - name: Run Redis Sentinel failover test (spawns its own primary/replica/sentinel cluster)
+        working-directory: gateway
+        run: node test/sentinelFailover.test.js
+
+      - name: Smoke test full stack
+        run: |
+          INSTANCE_ID=backend-1 PORT=4001 node backend/server.js > /tmp/b1.log 2>&1 &
+          INSTANCE_ID=backend-2 PORT=4002 node backend/server.js > /tmp/b2.log 2>&1 &
+          INSTANCE_ID=backend-3 PORT=4003 node backend/server.js > /tmp/b3.log 2>&1 &
+          PORT=3000 node gateway/server.js > /tmp/gw.log 2>&1 &
+          sleep 2
+          curl -sf http://localhost:3000/gateway/health
+          status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/work)
+          if [ "$status" != "200" ]; then
+            echo "expected 200, got $status"
+            cat /tmp/gw.log
+            exit 1
+          fi
+          echo "smoke test passed"
+
+      - name: Distributed rate-limit proof (token bucket)
+        working-directory: loadtest
+        run: |
+          npm install
+          INSTANCE_ID=backend-1 PORT=4001 node ../backend/server.js > /tmp/db1.log 2>&1 &
+          INSTANCE_ID=backend-2 PORT=4002 node ../backend/server.js > /tmp/db2.log 2>&1 &
+          INSTANCE_ID=backend-3 PORT=4003 node ../backend/server.js > /tmp/db3.log 2>&1 &
+          sleep 2
+          node distributed-limit-test.js token_bucket
+
+      - name: Distributed rate-limit proof (sliding window)
+        working-directory: loadtest
+        run: |
+          INSTANCE_ID=backend-1 PORT=4001 node ../backend/server.js > /tmp/db1.log 2>&1 &
+          INSTANCE_ID=backend-2 PORT=4002 node ../backend/server.js > /tmp/db2.log 2>&1 &
+          INSTANCE_ID=backend-3 PORT=4003 node ../backend/server.js > /tmp/db3.log 2>&1 &
+          sleep 2
+          node distributed-limit-test.js sliding_window
+
+      - name: Chaos/failover test (sliding window)
+        working-directory: loadtest
+        run: node chaos-failover-sliding-window.test.js
