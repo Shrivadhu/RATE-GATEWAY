@@ -1,6 +1,6 @@
 # Rate Limiter / API Gateway
 
-[![CI](https://github.com/Shrivadhu/rate-limiter-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/Shrivadhu/rate-limiter-gateway/actions/workflows/ci.yml)
+[![CI](https://github.com/Shrivadhu/RATE-GATEWAY/actions/workflows/ci.yml/badge.svg)](https://github.com/Shrivadhu/RATE-GATEWAY/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](package.json)
 
